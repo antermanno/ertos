@@ -1,0 +1,47 @@
+dispatch(*Task)
+// use y reg to manipulate current task
+lds r28, kos_current_task \n\t"
+"lds r29, kos_current_task+1 \n\t"
+"sbiw r28, 0 \n\t"
+"breq 1f \n\t" //null check, skip next section
+> use the std instruction with the offset
+> if you put a ptr in y then std,ldd work on the variable. Here Y points to the data. A store+offset writes the sp field
+Y points at current task all the time
+"in r0, %[SPL] \n\t"
+"std Y+offset_lo, r0 \n\t"
+"in r0, %[SPH] \n\t"
+"std Y+offset_hi, r0 \n\t"
+"1:" //begin dispatching
+
+Next task already in z (r30:r31)
+
+> here Y -> addrOf(currenttask)
+> we change the number stored at current task, which is just a current task, we change the ptr value, but Y still points at the addr of current task?
+"sts kos_current_task, r30 \n\t" //set current task
+"sts kos_current_task+1, r31\n\t"
+"ldd r0, Z+offset_lo \n\t" //load stack pointer
+"out %[SPL], r0 \n\t"
+"ldd r0, Z+offset_hi \n\t"
+"out %[SPH], r0 \n\t"
+"pop r31 \n\t" //status into r31: andi requires register above 15
+"bst r31, %[I] \n\t" //we don't want to enable interrupts just yet, so store the interrupt status in T
+"bld r31, %[T] \n\t" //T flag is on the call clobber list and tasks are only blocked as a result of a function call
+"andi r31, %[nI_MASK] \n\t" //I is now stored in T, so clear I
+"out %[SREG], r31 \n\t"
+"brtc 2f \n\t" //if the T flag is clear, do the non-interrupt enable return
+"reti \n\t"
+"2: \n\t"
+"ret \n\t"
+"" ::
+_SREG_
+[I] "i" @bitoffset(SREG.I) / 7,
+[T] "i" @bitoffset(SREG.T) / 6,
+[nI_MASK] "i" (~(1 << 7)),
+_SP_L_
+_SP_H_
+[next_task] "z" (task));
+[Kos_current_task] "i" (&current_task)
+[offset_lo] "i" (@offsetOf(Task, "sp")
+[offset_hi] "i" (@offsetOf(Task, "sp") + 1)
+
+// address as an integer. Can be loaded and written to currenttask is a u16 address. It points to the base of the task structure.
