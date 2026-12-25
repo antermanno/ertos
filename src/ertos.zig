@@ -4,6 +4,7 @@ pub const interrupt = @import("interrupt.zig");
 pub const start = @import("start.zig");
 pub const board = @import("atmega328p.zig");
 pub const time = @import("utils/millis.zig");
+pub const uart = @import("utils/uart.zig");
 
 pub inline fn copy_data_to_ram() void {
     asm volatile (

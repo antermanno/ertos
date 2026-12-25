@@ -1,0 +1,3 @@
+simavr -m atmega328p -f 16000000 zig-out/firmware/firmware.elf
+
+avr-gdb -x .gdbinit -ex "target remote localhost:1234" zig-out/firmware/firmware.elf

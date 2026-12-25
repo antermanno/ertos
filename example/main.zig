@@ -3,10 +3,7 @@ const ertos = @import("ertos");
 const init_millis = ertos.time.init_millis;
 
 const reg = ertos.board.reg;
-// const TCCR0A = reg.TC0.TCCR0A;
-// const TCCR0B = reg.TC0.TCCR0B;
-// const OCR0A = reg.TC0.OCR0A;
-// const TIMSK0 = reg.TC0.TIMSK0;
+const uart = ertos.uart;
 
 const DDRB = reg.PORTB.DDRB;
 const PORTB = reg.PORTB.PORTB;
@@ -16,31 +13,20 @@ comptime {
     ertos.start.export_startup_logic();
 }
 
-// export var timer1_millis: u32 = 0;
-// var tick_flag: bool = false;
+pub const interrupts = struct {};
 
-pub const interrupts = struct {
-    // pub fn TIMER0_OVF() void {
-    //     tick_flag = true;
-    // }
-    // //
-    // pub fn TIMER1_COMPA() void {
-    //     timer1_millis += 1;
-    // }
-};
-
-var task_list: std.SinglyLinkedList = .{};
 var current_task: *Task = undefined;
+var task_head: ?*Task = null;
 const MAX_TASK = 2;
 
-var tasks: [MAX_TASK + 1]Task = undefined;
-var task_idx: u8 = 0;
-
-const Task = struct {
+const Task = extern struct {
     sp: usize,
-    status: Status,
-    node: std.SinglyLinkedList.Node = .{},
-    task_data: usize,
+    // status: Status,
+    next: ?*Task = null,
+    // task_data: usize,
+
+    var tasks: [MAX_TASK + 1]Task = undefined;
+    var next_task: u8 = 0;
 
     const Status = enum(u8) {
         ready,
@@ -49,20 +35,24 @@ const Task = struct {
 
     pub fn init(comptime task_fn: fn () void, stack: []u8) void {
 
-        // init a Task
-        var tcb: *Task = &tasks[task_idx];
-        task_idx += 1;
         // find the top of the stack and set up
         // initial gpreg and sreg values as well as return address
-        stack[stack.len - 1] = lo8(@intFromPtr(&task_fn));
         stack[stack.len - 2] = hi8(@intFromPtr(&task_fn));
-        ertos.memset(stack[stack.len - 32 ..][0..32], 0);
-        stack[stack.len - 33] = 0x80;
+        stack[stack.len - 1] = lo8(@intFromPtr(&task_fn));
+        for (0..32) |i| stack[stack.len - 3 - i] = 0;
+        // ertos.memset(stack[stack.len - 32 ..][0..32], 0);
+        // stack[stack.len - 33] = 0x80;
+        stack[stack.len - 35] = 0x80;
 
-        tcb.sp = @intFromPtr(&stack[stack.len - 34]);
-        tcb.status = .ready;
-        // put the new node as high priority task
-        task_list.prepend(&tcb.node);
+        // init a Task
+        var tcb: *Task = &tasks[next_task];
+        next_task += 1;
+
+        tcb.sp = @intFromPtr(&stack[stack.len - 36]);
+
+        // prepend the task to the priority queue
+        if (task_head) |head| tcb.next = head;
+        task_head = tcb;
     }
 };
 
@@ -70,19 +60,59 @@ fn lo8(word: usize) u8 {
     return @intCast(word & 0xFF);
 }
 fn hi8(word: usize) u8 {
-    return @intCast(word >> 8);
+    return @intCast(word >> 8 & 0xFF);
 }
 
-fn idleTask() void {
+fn schedulerTask() void {
+    // while (true) {}
+
+    var task_id: u8 = 1;
     while (true) {
-        PORTB.* |= (1 << 5);
-        delay(100);
-        PORTB.* &= ~(@as(u8, 1 << 5));
-        delay(100);
-        schedule();
+        delayShort(400);
+        // PINB.* = (1 << 5);
+        switch (task_id) {
+            1 => {
+                // schedule the other task
+                task_id = 2;
+                task_head = &Task.tasks[1];
+                schedule();
+            },
+            2 => {
+                // schedule the other task
+                task_id = 1;
+                task_head = &Task.tasks[2];
+                schedule();
+            },
+            else => unreachable,
+        }
     }
 }
 
+fn ledToggle() void {
+    var i: u8 = 0;
+    while (true) : (i += 1) {
+        delayShort(100);
+        PINB.* = (1 << 5);
+        if (i == 8) {
+            i = 0;
+            task_head = &Task.tasks[0];
+            schedule();
+        }
+    }
+}
+
+fn ledToggleCopy() void {
+    var i: u8 = 0;
+    while (true) : (i += 1) {
+        delayShort(100);
+        PINB.* = (1 << 4);
+        if (i == 4) {
+            i = 0;
+            task_head = &Task.tasks[0];
+            schedule();
+        }
+    }
+}
 var count: u8 = 0;
 fn ledToggleA() void {
     // i have to keep track of idx manually TODO: CHANGE
@@ -91,28 +121,28 @@ fn ledToggleA() void {
 
     while (true) {
         PORTB.* |= (1 << 5);
-        delay(400);
+        delayShort(400);
         PORTB.* &= ~(@as(u8, 1 << 5));
-        delay(100);
+        delayShort(100);
         schedule();
         count += 1;
-        if (count == 3) tasks[1].status = .waiting;
+        if (count == 3) Task.tasks[1].status = .waiting;
     }
 }
 
 fn ledToggleB() void {
-    tasks[1].status = .ready;
-    tasks[2].status = .waiting;
+    // tasks[1].status = .ready;
+    // tasks[2].status = .waiting;
     while (true) {
         PORTB.* |= (1 << 5);
-        delay(400);
+        delayShort(400);
         PORTB.* &= ~(@as(u8, 1 << 5));
-        delay(400);
+        delayShort(400);
         schedule();
     }
 }
 
-fn dispatch(task: *Task) void {
+noinline fn dispatch(task: *Task) void {
 
     // const current_task_sp = @intFromPtr(&current_task.sp);
     // const current_task_base = @intFromPtr(current_task);
@@ -161,29 +191,26 @@ fn dispatch(task: *Task) void {
     );
 }
 
-var idle_task_stack: [128]u8 = undefined;
+export var idle_task_stack: [128]u8 = undefined;
 var led_toggle_stack: [128]u8 = undefined;
 var led_toggle_copy_stack: [128]u8 = undefined;
 
 export fn main() void {
-    ertos.interrupt.cli();
-    ertos.clear_bss();
-    ertos.copy_data_to_ram();
     DDRB.* |= (1 << 5);
+    DDRB.* |= (1 << 4);
 
-    Task.init(idleTask, &idle_task_stack);
-    Task.init(ledToggleA, &led_toggle_stack);
-    // Task.init(ledToggleB, &led_toggle_copy_stack);
-    ertos.interrupt.sei();
-
-    ledToggleA();
-    // this should start an alternating loop between ToggleA and ToggleB
-    // The task change their statuses as well a reinstating the others status
-    // cooperatively, by manipulating the global task vector
-    // schedule();
+    Task.init(schedulerTask, &idle_task_stack);
+    Task.init(ledToggle, &led_toggle_stack);
+    Task.init(ledToggleCopy, &led_toggle_copy_stack);
+    // TODO: COMPTIME CHECK FOR TOO MANY TASKS
+    run();
 }
 
-fn delay(comptime amount: u32) void {
+fn run() void {
+    schedule();
+}
+
+fn delayShort(comptime amount: u32) void {
     var i: u32 = 0;
     const counter: *volatile u32 = &i;
     while (i < 1000 * amount) : (counter.* += 1) {
@@ -191,25 +218,17 @@ fn delay(comptime amount: u32) void {
     }
 }
 
-fn schedule() callconv(.c) void {
-    var node = task_list.first;
-    var new_task: *Task = undefined;
-    while (node) |n| {
-        // check that task is ready
-        const task: *Task = @fieldParentPtr("node", n);
-        if (task.status == .ready) {
-            new_task = task;
-            break;
-        }
-        node = n.next;
-    }
-
+fn schedule() void {
+    // tasks have to cooperatively change the task head,
+    // and that will be the dispatched task
     ertos.interrupt.cli();
-    dispatch(new_task);
+    const task = task_head.?;
+
+    dispatch(task);
     ertos.interrupt.sei();
 }
 
-export fn memmove(
+fn memmove(
     dest: [*]u8,
     src: [*]const u8,
     n: usize,
@@ -228,7 +247,7 @@ export fn memmove(
 
     return dest;
 }
-export fn memcpy(
+fn memcpy(
     dest: [*]u8,
     src: [*]const u8,
     n: usize,
