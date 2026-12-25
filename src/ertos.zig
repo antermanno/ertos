@@ -5,6 +5,8 @@ pub const start = @import("start.zig");
 pub const board = @import("atmega328p.zig");
 pub const time = @import("utils/millis.zig");
 pub const uart = @import("utils/uart.zig");
+pub const runtime = @import("rt.zig");
+pub const atomic = @import("atomic.zig");
 
 pub inline fn copy_data_to_ram() void {
     asm volatile (
@@ -85,4 +87,11 @@ pub fn memset(dest: []u8, elem: u8) void {
 
 pub fn zero_init_stack(stack: []u8) void {
     memset(stack[0..], 0);
+}
+
+pub fn lo8(word: usize) u8 {
+    return @intCast(word & 0xFF);
+}
+pub fn hi8(word: usize) u8 {
+    return @intCast(word >> 8 & 0xFF);
 }

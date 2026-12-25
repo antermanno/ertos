@@ -1255,3 +1255,22 @@ const unhandled = HandlerFn{
         }
     }.tmp),
 };
+
+/// Interrupt state saved by `enter_critical_section`.
+pub const CriticalSection = struct {
+    sreg: u8,
+
+    /// Restores the interrupt state from before `enter_critical_section`.
+    pub inline fn leave(section: CriticalSection) void {
+        asm volatile ("" ::: .{ .memory = true });
+        reg.CPU.SREG.write_raw(section.sreg);
+    }
+};
+
+/// Disables interrupts until `leave` is called on the result. Memory accesses
+/// aren't moved out of the section.
+pub inline fn enter_critical_section() CriticalSection {
+    const section: CriticalSection = .{ .sreg = reg.CPU.SREG.raw };
+    asm volatile ("cli" ::: .{ .memory = true });
+    return section;
+}
