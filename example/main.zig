@@ -5,6 +5,7 @@ const reg = ertos.board.reg;
 const lo8 = ertos.lo8;
 const hi8 = ertos.hi8;
 const enter_critical_section = ertos.board.enter_critical_section;
+const start_clock_one_cycle = ertos.clock.start_clock_one_cycle;
 
 const DDRB = reg.PORTB.DDRB;
 const PORTB = reg.PORTB.PORTB;
@@ -17,7 +18,12 @@ comptime {
     ertos.start.export_startup_logic();
 }
 
-pub const interrupts = struct {};
+pub const interrupts = struct {
+    pub fn TIMER1_COMPA() void {
+        // Stop the timer and disable this interrupt: one-shot behavior.
+        PINB.* = (1 << 5);
+    }
+};
 
 fn schedulerTask() void {
     // while (true) {}
@@ -90,49 +96,31 @@ fn ledToggleCopy() void {
         }
     }
 }
-var count: u8 = 0;
-fn ledToggleA() void {
-    // i have to keep track of idx manually TODO: CHANGE
-    // tasks[2].status = .ready;
-    // tasks[1].status = .waiting;
-
-    while (true) {
-        PORTB.* |= (1 << 5);
-        delayShort(400);
-        PORTB.* &= ~(@as(u8, 1 << 5));
-        delayShort(100);
-        priority_schedule();
-        count += 1;
-        if (count == 3) Task.tasks[1].status = .waiting;
-    }
-}
-
-fn ledToggleB() void {
-    // tasks[1].status = .ready;
-    // tasks[2].status = .waiting;
-    while (true) {
-        PORTB.* |= (1 << 5);
-        delayShort(400);
-        PORTB.* &= ~(@as(u8, 1 << 5));
-        delayShort(400);
-        priority_schedule();
-    }
-}
 
 var idle_task_stack: [128]u8 = undefined;
 var led_toggle_stack: [128]u8 = undefined;
 var led_toggle_copy_stack: [128]u8 = undefined;
 
 export fn main() void {
+    ertos.interrupt.cli();
     DDRB.* |= (1 << 5);
-    DDRB.* |= (1 << 4);
-    DDRB.* |= (1 << 3);
+    // DDRB.* |= (1 << 4);
+    ertos.sleep.configure_sleep(.idle);
+    _ = start_clock_one_cycle(ertos.board.CPU_FREQ, 400);
+    ertos.interrupt.sei();
+    while (true) {
+        // delayShort(600);
+        // PINB.* = (1 << 4);
+        ertos.sleep.sleep();
+    }
+    // DDRB.* |= (1 << 3);
+    //
+    // _ = Task.init(ledToggleCopy, &led_toggle_copy_stack);
+    // _ = Task.init(ledToggle, &led_toggle_stack); // lowest prio
+    // _ = Task.init(schedulerTask, &idle_task_stack); // highest prio
+    // // TODO: COMPTIME CHECK FOR TOO MANY TASKS
+    // run();
 
-    _ = Task.init(ledToggleCopy, &led_toggle_copy_stack);
-    _ = Task.init(ledToggle, &led_toggle_stack); // lowest prio
-    _ = Task.init(schedulerTask, &idle_task_stack); // highest prio
-    // TODO: COMPTIME CHECK FOR TOO MANY TASKS
-    run();
 }
 
 fn run() void {

@@ -6,6 +6,8 @@ pub const board = @import("atmega328p.zig");
 pub const time = @import("utils/millis.zig");
 pub const uart = @import("utils/uart.zig");
 pub const runtime = @import("rt.zig");
+pub const clock = @import("clock.zig");
+pub const sleep = @import("sleep.zig");
 
 pub inline fn copy_data_to_ram() void {
     asm volatile (
