@@ -1267,6 +1267,8 @@ pub const CriticalSection = struct {
     }
 };
 
+
+
 /// Disables interrupts until `leave` is called on the result. Memory accesses
 /// aren't moved out of the section.
 pub inline fn enter_critical_section() CriticalSection {

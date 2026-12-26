@@ -8,7 +8,7 @@ pub const MAX_TASK = 2;
 
 pub const Task = extern struct {
     sp: usize,
-    // status: Status,
+    status: Status,
     next: ?*Task = null,
     // task_data: usize,
 
@@ -20,7 +20,25 @@ pub const Task = extern struct {
         waiting,
     };
 
-    pub fn init(comptime task_fn: fn () void, stack: []u8) void {
+    pub const Handle = struct {
+        raw: u8,
+
+        pub fn getTaskPtrRaw(self: Handle) *Task {
+            return &tasks[self.raw];
+        }
+
+        pub fn getTaskPtr(self: Handle) ?*Task {
+            const idx = self.raw;
+            if (idx < 0 or idx >= next_task) return null;
+            return self.toTaskPtrRaw();
+        }
+
+        pub fn fromInt(handle_int: u8) Handle {
+            return .{ .raw = handle_int };
+        }
+    };
+
+    pub fn init(comptime task_fn: fn () void, stack: []u8) Handle {
 
         // find the top of the stack and set up
         // initial gpreg and sreg values as well as return address
@@ -31,13 +49,17 @@ pub const Task = extern struct {
 
         // init a Task
         var tcb: *Task = &tasks[next_task];
+        const handle = next_task;
         next_task += 1;
 
         tcb.sp = @intFromPtr(&stack[stack.len - 36]);
+        tcb.status = .ready;
 
         // prepend the task to the priority queue
         if (task_head) |head| tcb.next = head;
         task_head = tcb;
+
+        return .{ .raw = handle };
     }
 };
 

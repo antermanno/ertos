@@ -11,9 +11,7 @@ const PORTB = reg.PORTB.PORTB;
 const PINB = reg.PORTB.PINB;
 
 const rt = ertos.runtime;
-
-var current_task = rt.current_task;
-const Task = ertos.runtime.Task;
+const Task = rt.Task;
 
 comptime {
     ertos.start.export_startup_logic();
@@ -24,29 +22,23 @@ pub const interrupts = struct {};
 fn schedulerTask() void {
     // while (true) {}
 
-    var task_id: u8 = 1;
     while (true) {
-        delayShort(400);
-        // PINB.* = (1 << 5);
-        switch (task_id) {
-            1 => {
-                // schedule the other task
-                task_id = 2;
-                rt.task_head = &Task.tasks[1];
-                const cs = enter_critical_section();
-                defer cs.leave();
-                schedule();
-            },
-            2 => {
-                // schedule the other task
-                task_id = 1;
-                rt.task_head = &Task.tasks[2];
-                const cs = enter_critical_section();
-                defer cs.leave();
-                schedule();
-            },
-            else => unreachable,
-        }
+        PINB.* = (1 << 3);
+        delayShort(500);
+
+        const scheduler: rt.Task.Handle = .fromInt(2);
+        const taskA: rt.Task.Handle = .fromInt(1);
+        const taskB: rt.Task.Handle = .fromInt(0);
+
+        const tcb_s = scheduler.getTaskPtrRaw();
+        const tcb_a = taskA.getTaskPtrRaw();
+        const tcb_b = taskB.getTaskPtrRaw();
+
+        tcb_s.status = .waiting;
+        tcb_a.status = .ready;
+        tcb_b.status = .waiting;
+
+        priority_schedule();
     }
 }
 
@@ -57,8 +49,20 @@ fn ledToggle() void {
         PINB.* = (1 << 5);
         if (i == 8) {
             i = 0;
-            rt.task_head = &Task.tasks[0];
-            schedule();
+
+            const scheduler: rt.Task.Handle = .fromInt(2);
+            const taskA: rt.Task.Handle = .fromInt(1);
+            const taskB: rt.Task.Handle = .fromInt(0);
+
+            const tcb_s = scheduler.getTaskPtrRaw();
+            const tcb_a = taskA.getTaskPtrRaw();
+            const tcb_b = taskB.getTaskPtrRaw();
+
+            tcb_s.status = .waiting;
+            tcb_a.status = .waiting;
+            tcb_b.status = .ready;
+
+            priority_schedule();
         }
     }
 }
@@ -70,8 +74,19 @@ fn ledToggleCopy() void {
         PINB.* = (1 << 4);
         if (i == 4) {
             i = 0;
-            rt.task_head = &Task.tasks[0];
-            schedule();
+
+            const scheduler: rt.Task.Handle = .fromInt(2);
+            const taskA: rt.Task.Handle = .fromInt(1);
+            const taskB: rt.Task.Handle = .fromInt(0);
+
+            const tcb_s = scheduler.getTaskPtrRaw();
+            const tcb_a = taskA.getTaskPtrRaw();
+            const tcb_b = taskB.getTaskPtrRaw();
+
+            tcb_s.status = .ready;
+            tcb_a.status = .waiting;
+            tcb_b.status = .waiting;
+            priority_schedule();
         }
     }
 }
@@ -86,7 +101,7 @@ fn ledToggleA() void {
         delayShort(400);
         PORTB.* &= ~(@as(u8, 1 << 5));
         delayShort(100);
-        schedule();
+        priority_schedule();
         count += 1;
         if (count == 3) Task.tasks[1].status = .waiting;
     }
@@ -100,7 +115,7 @@ fn ledToggleB() void {
         delayShort(400);
         PORTB.* &= ~(@as(u8, 1 << 5));
         delayShort(400);
-        schedule();
+        priority_schedule();
     }
 }
 
@@ -111,16 +126,17 @@ var led_toggle_copy_stack: [128]u8 = undefined;
 export fn main() void {
     DDRB.* |= (1 << 5);
     DDRB.* |= (1 << 4);
+    DDRB.* |= (1 << 3);
 
-    Task.init(schedulerTask, &idle_task_stack);
-    Task.init(ledToggle, &led_toggle_stack);
-    Task.init(ledToggleCopy, &led_toggle_copy_stack);
+    _ = Task.init(ledToggleCopy, &led_toggle_copy_stack);
+    _ = Task.init(ledToggle, &led_toggle_stack); // lowest prio
+    _ = Task.init(schedulerTask, &idle_task_stack); // highest prio
     // TODO: COMPTIME CHECK FOR TOO MANY TASKS
     run();
 }
 
 fn run() void {
-    schedule();
+    priority_schedule();
 }
 
 fn delayShort(comptime amount: u32) void {
@@ -131,43 +147,26 @@ fn delayShort(comptime amount: u32) void {
     }
 }
 
-fn schedule() void {
+fn priority_schedule() void {
     // tasks have to cooperatively change the task head,
     // and that will be the dispatched task
-    ertos.interrupt.cli();
-    const task = rt.task_head.?;
+    // const task = rt.task_head.?;
+    PINB.* = (1 << 3);
 
-    rt.dispatch(task);
-    ertos.interrupt.sei();
-}
-
-fn memmove(
-    dest: [*]u8,
-    src: [*]const u8,
-    n: usize,
-) callconv(.c) [*]u8 {
-    if (@intFromPtr(dest) < @intFromPtr(src)) {
-        for (0..n) |i| {
-            dest[i] = src[i];
-        }
+    var task = rt.task_head;
+    while (task) |tcb| {
+        if (tcb.status == .ready) break;
+        task = tcb.next;
     } else {
-        var i = n;
-        while (i > 0) {
-            i -= 1;
-            dest[i] = src[i];
-        }
+        // no task found, should error, for now just return without scheduling
+        // write to pinb4
+        PINB.* = (1 << 3);
+        return;
     }
-
-    return dest;
-}
-fn memcpy(
-    dest: [*]u8,
-    src: [*]const u8,
-    n: usize,
-) callconv(.c) [*]u8 {
-    for (0..n) |i| {
-        dest[i] = src[i];
+    // ATOMIC section for dispatching
+    {
+        const cs = enter_critical_section();
+        defer cs.leave();
+        rt.dispatch(task.?);
     }
-
-    return dest;
 }
